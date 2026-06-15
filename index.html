@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0a0a0c" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Poppins: primary UI font -->
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:wght@400;500&display=swap" rel="stylesheet" />
+    <!-- Tabler Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.3.0/dist/tabler-icons.min.css" />
+    <title>TV Remote</title>
+    <script>
+      /* Runtime config — edit to point at your services */
+      window.__ADB_BASE__    = "http://localhost:8090";
+      window.__TV_ADB_ADDR__ = "192.168.1.63:5555";
+      window.__WS_URL__      = "ws://" + location.host + "/ws";
+      /* Uncomment to override ws-scrcpy URL:
+      window.__WSSCRCPY_URL__ = "http://localhost:8000/#!action=stream&udid=192.168.1.63:5555&player=mse"; */
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/web/src/main.jsx"></script>
+  </body>
+</html>

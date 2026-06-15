@@ -1,0 +1,7 @@
+node_modules/
+dist/
+atv-cert.json
+*.log
+
+# node-windows writes a daemon wrapper next to the service script
+daemon/

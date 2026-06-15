@@ -1,0 +1,27 @@
+{
+  "name": "atv-bridge",
+  "version": "1.0.0",
+  "description": "Local middleware bridging a web dashboard to a Xiaomi Android TV over the Android TV Remote Protocol v2 (no ADB).",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "NODE_ENV=production node index.js",
+    "dev:server": "node index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "androidtv-remote": "1.0.10",
+    "express": "4.21.2",
+    "ws": "8.18.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "4.3.4",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.28.0",
+    "vite": "5.4.11"
+  }
+}
