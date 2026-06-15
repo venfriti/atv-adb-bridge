@@ -1,0 +1,14 @@
+{
+  "name": "atv-adb",
+  "version": "1.0.0",
+  "description": "Standalone ADB intent service for the TV remote dashboard: named-preset app/system launches and text entry over adb-over-wifi. Runs alongside ws-scrcpy (which provides the video feed).",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "4.21.2"
+  }
+}

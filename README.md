@@ -1,134 +1,251 @@
-# atv-bridge
+# ATV Remote Dashboard
 
-Local middleware that bridges a web dashboard to a Xiaomi Android TV
-(MiTV-AFKR0, Android 11) over the **Android TV Remote Protocol v2** — no ADB.
-Express handles the pairing REST flow and serves the UI; a raw `ws` server
-carries real-time remote commands; the connection survives reboots via a
-persisted TLS cert and a self-healing supervisor.
-
-## Architecture
+A self-hosted browser-based remote for a **Xiaomi Android TV (MiTV-AFKR0, Android 11)**, running entirely on the local network. Three Windows services work together to produce a single dashboard at `http://localhost:5742`.
 
 ```
-Browser dashboard (React)
-   │  REST /api/tv/*   (pairing, status)
-   │  WebSocket /ws    (commands + 5-state telemetry)
-   ▼
-Express + ws  ──────────────  tvController (singleton)
-                                 │  androidtv-remote (AndroidRemote)
-                                 │    pairing TLS  :6467
-                                 │    remote  TLS  :6466
-                                 ▼
-                            Xiaomi Android TV
+Browser  ──── localhost:5742 ────────────►  atv-bridge   (atvbridge.exe)
+              └── WebSocket /ws                │ Android TV Remote Protocol v2 (TLS :6466/:6467)
+              └── REST /api/tv/*               │
+                                               ▼
+              localhost:8090 ──────────►  atv-adb              Xiaomi Android TV
+              └── POST /api/tv/intent          │ ADB-over-WiFi :5555         192.168.1.63
+              └── POST /api/tv/text            │
+              └── GET  /health                 ▼
+
+              iframe :8000 ────────────►  ws-scrcpy    (wsscrcpy.exe)
+                                               │ scrcpy WebSocket (H.264 stream)
+                                               ▼
 ```
 
-- **`config.js`** — env-driven config; cert path resolves against the module
-  dir, not `cwd`, so it's correct under the Windows service (where `cwd` is
-  `System32`).
-- **`tvController.js`** — one `AndroidRemote` instance; pairing bridge; cert
-  persistence (`0600`); 5-state telemetry; exponential-backoff supervisor.
-- **`routes.js`** — pairing REST (`/initiate`, `/verify`), `/status`,
-  `/commands`, `/reconnect`.
-- **`index.js`** — Express + ws wiring, state broadcast, prod static serving.
-- **`web/`** — React (Vite). `tvSocket.js` is framework-agnostic transport;
-  `useTV.js` is the only React seam.
+---
 
-### Connection states
+## What's in this repo
 
-`pairing` · `connected` · `stale` (no TV traffic >15s) · `offline`
-(supervisor retrying) · `unpaired` (cert rejected — re-pair needed).
+### `atv-bridge/` — dashboard server (port 5742)
 
-The library has **no disconnect event**; `stale` is derived from the TV's
-~5s heartbeat going quiet. The library also gives up silently when the TV is
-fully powered off (`EHOSTDOWN`); the supervisor owns the whole instance and
-re-connects from the saved cert with backoff capped at 30s, probing forever,
-so the dashboard recovers on its own when the TV boots again.
+The main service. It does two things: serve the React web UI and maintain a persistent connection to the TV over the **Android TV Remote Protocol v2** (the same protocol the Google Home app uses — TLS, certificate-based, survives reboots).
 
-## Configuration (env vars)
+**What it controls directly (v2 protocol):**
+- All D-pad, navigation, back, home keys
+- Media play/pause, next, previous
+- Volume up/down, mute
+- Power
 
-| Var | Default | Notes |
-|-----|---------|-------|
-| `ATV_HOST` | `192.168.1.63` | TV's IP. Use a **static DHCP reservation**. |
-| `ATV_HTTP_PORT` | `3000` | REST + UI + WS share this. |
-| `ATV_CERT_PATH` | module dir / `C:\ProgramData\atv-bridge\atv-cert.json` (service) | TLS cert store. |
-| `ATV_STALE_MS` | `15000` | Heartbeat-silence threshold. |
-| `ATV_BACKOFF_MAX_MS` | `30000` | Reconnect backoff ceiling. |
+**What it delegates:**
+- App launching and text input → `atv-adb` (port 8090)
+- Live video feed → `ws-scrcpy` iframe (port 8000)
 
-## Run — development
+The v2 path is the durable one — it reconnects automatically with exponential backoff (cap 30s) and works even when ADB is unavailable. The connection state machine has five states: `pairing · connected · stale · offline · unpaired`. `stale` is detected by the TV's ~5-second heartbeat going quiet (the underlying library has no disconnect event, so silence is the signal).
 
-Two processes. Vite serves the UI with HMR and proxies `/api` + `/ws` to
-Express, so URLs are identical in dev and prod.
+Pairing writes a TLS certificate to disk. Once paired, the cert persists across TV and laptop reboots — you only pair once unless the TV does a factory reset.
 
-```bash
-npm install
-ATV_HOST=192.168.1.63 npm run dev:server   # Express on :3000
-npm run dev:web                            # Vite on :5173  → open this
+**Key files:**
+- `tvController.js` — singleton `AndroidRemote` instance, pairing, cert persistence, supervisor
+- `routes.js` — REST endpoints (`/initiate`, `/verify`, `/status`, `/commands`, `/reconnect`)
+- `index.js` — Express + WebSocket wiring, state broadcast to all clients
+- `web/` — React (Vite). `useTV.js` is the only React hook that touches the transport
+
+---
+
+### `atv-adb/` — ADB service (port 8090)
+
+A deliberately thin, deliberatley separate ADB-over-WiFi proxy. It handles the **fragile path**: app launching via `am start` / `monkey`, system shortcuts, and text injection via `adb shell input text`. Kept separate so an unstable ADB connection degrades only the apps/system/text zone of the dashboard — the d-pad and media controls keep working over v2 without caring.
+
+The service auto-reconnects after TV reboots (re-runs `adb connect`) but the first authorization requires physical action on the TV (accept the "Allow USB debugging" prompt). After that, it's automatic.
+
+**Endpoints:**
+- `GET /health` → `{ adbReachable }` — the dashboard's ADB indicator reads this
+- `POST /api/tv/intent` `{ "intent": "netflix" }` → named preset lookup → `execFile`
+- `POST /api/tv/text` `{ "text": "search term" }` → `adb shell input text`
+
+All intents are named presets defined in `config.js` — the API never accepts arbitrary shell strings. Injection surface is zero.
+
+**Preset commands defined:**
+
+| Name | What it runs |
+|------|--------------|
+| `settings` | `am start -a android.settings.SETTINGS` |
+| `bluetooth` | `am start -n com.android.tv.settings/.accessories.AddAccessoryActivity` |
+| `stremio` | `monkey -p com.stremio.one` |
+| `youtube` | `monkey -p com.google.android.youtube.tv` |
+| `spotify` | `monkey -p com.spotify.tv.android` |
+| `netflix` | `monkey -p com.netflix.ninja` |
+
+---
+
+### `ws-scrcpy/` (sibling repo, `../ws-scrcpy`) — video feed (port 8000)
+
+A [fork of ws-scrcpy](https://github.com/NetrisTV/ws-scrcpy) that streams H.264 video from the TV to the browser via WebSocket. It runs the scrcpy server JAR on the TV over ADB and decodes the stream in the browser using the MSE player (HTML5 `<video>` + MediaSource API, hardware-accelerated where available).
+
+In this setup it is **display-only** — control buttons are hidden, touch events are unused, all TV control goes through v2 or ADB. The stream is embedded as a single always-mounted `<iframe>` in the dashboard.
+
+**Stream resolution:** negotiated at `window.screen.width × window.screen.height` (your monitor's resolution, e.g. 1920×1080), not the iframe's display size. The browser downsamples for the thumbnail view.
+
+---
+
+## The iframe architecture
+
+A single `position: fixed` iframe lives in the DOM at all times at the theater-content div's pixel dimensions. When the feed is in **thumbnail mode**, a CSS `transform: translate(…) scale(…)` shrinks it visually into the feed-box — the iframe itself never changes size and the WebSocket stream never reconnects. When the user expands to **theater mode**, the transform is removed and the iframe snaps to full size.
+
+```
+Collapsed (thumbnail):             Expanded (theater):
+┌──────────────────────────┐       ┌──────────────────────────┐
+│  theater-content (hidden)│       │  theater-modal-frame     │
+│  ┌────────────────────┐  │       │  ┌──────────────────────┐│
+│  │ iframe (full size) │  │  →    │  │ iframe (full size)   ││
+│  │ CSS scaled to      │  │       │  │ no transform         ││
+│  │ feed-box thumbnail │  │       │  └──────────────────────┘│
+│  └────────────────────┘  │       └──────────────────────────┘
+└──────────────────────────┘
 ```
 
-## Run — production (manual)
+This avoids reconnection lag, stream interruption, and resolution negotiation on every expand/collapse.
 
-```bash
-npm install
-npm run build                 # emits dist/
-ATV_HOST=192.168.1.63 npm start   # NODE_ENV=production, serves dist/ on :3000
+On mobile (< 768px), the desktop two-column layout is replaced by a tab bar. The iframe parks off-screen (`translateX(-9999px)`) when collapsed on mobile since there is no feed-box thumbnail in the mobile layout — the stream stays live.
+
+---
+
+## Services (Windows)
+
+All three run as Windows SCM services with `DelayedAutoStart`.
+
+| Service name | Port | Manages |
+|---|---|---|
+| `atvbridge.exe` | 5742 | Dashboard + v2 protocol |
+| `atvadb.exe` | 8090 | ADB intents + text |
+| `wsscrcpy.exe` | 8000 | Video stream |
+
+Manage them (elevated PowerShell):
+```powershell
+sc query atvbridge.exe
+net stop atvbridge.exe && net start atvbridge.exe
+
+sc query wsscrcpy.exe
+net stop wsscrcpy.exe && net start wsscrcpy.exe
 ```
 
-## Install as a Windows service (the Legion)
+---
 
-Real SCM-managed service, same model as filedrop, with `DelayedAutoStart`.
+## First-time setup
+
+### 1. Install atv-bridge
 
 ```powershell
+cd atv-bridge
 npm install
-npm run build
+npm run build          # builds web/dist/
+# edit ATV_HOST and ATV_HTTP_PORT in install-service.js, then elevated:
 npm install node-windows --no-save
-# edit ATV_HOST inside install-service.js (or set it in the shell)
-#   then, from an ELEVATED prompt:
 node install-service.js
 ```
 
-Manage it:
+### 2. Install atv-adb
 
 ```powershell
-sc query atv-bridge
-net stop atv-bridge
-net start atv-bridge
-node uninstall-service.js   # elevated
+cd atv-adb
+npm install
+# edit ATV_ADB_ADDR and ADB_HTTP_PORT in install-service.js, then elevated:
+npm install node-windows --no-save
+node install-service.js
 ```
 
-The OS layer keeps the **process** alive (boot, crash-restart). The in-process
-supervisor keeps the **TV connection** alive (drops, power-off). Two layers,
-each its own job. Note `3000` (bridge) and `5743` (filedrop) don't collide.
+### 3. Install ws-scrcpy
 
-## Pairing
+```powershell
+cd ..\ws-scrcpy
+npm install
+npm run dist           # builds dist/
+# edit the service env in install-service.js (WS_SCRCPY_PORT=8000), then elevated:
+npm install node-windows --no-save
+node install-service.js
+```
 
-1. Open the dashboard → **Pair** tab → **Start pairing**.
-2. A 6-character code shows on the TV. Type it **exactly as displayed**
-   (it includes letters; the protocol uses the first byte as a checksum —
-   don't strip anything).
-3. **Finish pairing.** The cert is written and the connection goes live.
-   It persists across TV and server reboots.
+### 4. Pair with the TV
 
-## Apps
+1. Open `http://localhost:5742`
+2. Click **Pair** → **Start pairing**
+3. A 6-character code appears on the TV screen — enter it exactly (it includes letters)
+4. **Finish pairing** — done. The cert persists forever.
 
-App buttons use `sendAppLink(url)` — **deep-links, not package names**. The
-correct link can vary per app version / TV build. If one is wrong the TV
-emits an error (shown as a toast). Fix by editing `ALLOWED_APP_LINKS` in
-`tvController.js` and `APPS` in `web/src/commands.js`.
+### 5. Authorize ADB
 
-## Security
+With the TV on, once:
+```powershell
+adb connect 192.168.1.63:5555
+```
+Accept the "Allow USB debugging?" prompt on the TV. The service reconnects automatically after this.
 
-This is a **trusted-LAN tool with no auth**, by design. The TLS private key
-is stored as plaintext PEM (mode `0600`); anyone who can read that file can
-impersonate this remote until you unpair on the TV. Do not expose this
-service to the public internet.
+---
+
+## Development
+
+Two processes for atv-bridge (Vite proxies `/api` and `/ws` to Express so the URL is identical in dev and prod):
+
+```bash
+cd atv-bridge
+npm run dev:server   # Express on :5742
+npm run dev:web      # Vite on :5173 — open this
+```
+
+After changing `web/src/`:
+```bash
+npm run build        # rebuilds web/dist/
+# then restart atvbridge.exe service to serve new files
+```
+
+After changing `ws-scrcpy/src/`:
+```bash
+cd ../ws-scrcpy
+npm run dist
+# then restart wsscrcpy.exe service
+```
+
+---
+
+## Configuration
+
+### atv-bridge env vars
+
+| Var | Default | Notes |
+|-----|---------|-------|
+| `ATV_HOST` | `192.168.1.63` | TV's IP — use a static DHCP reservation |
+| `ATV_HTTP_PORT` | `5742` | REST + UI + WebSocket |
+| `ATV_CERT_PATH` | `C:\ProgramData\atv-bridge\atv-cert.json` | Pairing cert |
+| `ATV_STALE_MS` | `15000` | Heartbeat silence before marking connection stale |
+| `ATV_BACKOFF_MAX_MS` | `30000` | Reconnect backoff ceiling |
+
+### atv-adb env vars
+
+| Var | Default | Notes |
+|-----|---------|-------|
+| `ATV_ADB_ADDR` | `192.168.1.63:5555` | TV's ADB endpoint |
+| `ADB_BIN` | `adb` | Full path to adb.exe if not on PATH |
+| `ADB_HTTP_PORT` | `8090` | This service's port |
+| `ADB_BACKOFF_MAX_MS` | `30000` | Reconnect backoff ceiling |
+
+---
 
 ## Troubleshooting
 
-- **Stuck `offline`** — TV reachable? `ping` the IP; confirm `ATV_HOST`. The
-  supervisor keeps retrying every ≤30s.
-- **`unpaired`** — cert rejected or missing; re-pair from the Pair tab.
-- **Pairing never shows a code** — TV off or wrong IP; `/initiate` times out
-  after 15s. Retry with the TV awake.
-- **Service not running after reboot** — confirm delayed-auto:
-  `sc qc atv-bridge` should show `DELAYED`. Re-apply:
-  `sc config atv-bridge start= delayed-auto`.
+**Dashboard shows `offline`** — TV unreachable; `ping 192.168.1.63`. The supervisor keeps retrying every ≤30s on its own.
+
+**Dashboard shows `unpaired`** — cert rejected or missing. Re-pair from the Pair tab.
+
+**Pairing never shows a code on the TV** — TV is off or wrong IP. `/initiate` times out after 15s. Wake the TV and retry.
+
+**ADB indicator stays red** — run `adb connect 192.168.1.63:5555` manually; the TV may need to accept a new authorization (after reboot, the service reconnects but may need you to `adb connect` once if TCP mode was lost).
+
+**Service not autostarting after reboot** — confirm delayed-auto:
+```powershell
+sc qc atvbridge.exe   # should show START_TYPE = DELAYED_AUTO_START
+# if not:
+sc config atvbridge.exe start= delayed-auto
 ```
+
+**Video feed is black / not loading** — check `wsscrcpy.exe` is running (`sc query wsscrcpy.exe`). Hard-refresh the dashboard (Ctrl+Shift+R). The TV must be on and ADB connected for ws-scrcpy to negotiate the stream.
+
+---
+
+## Security
+
+Trusted-LAN tool with no authentication, by design. Do not expose any of the three ports to the public internet. The v2 TLS private key is stored as plaintext JSON (mode `0600`); anyone who can read that file can impersonate this remote until you unpair on the TV. The ADB service accepts only named preset intents — no arbitrary shell execution.
