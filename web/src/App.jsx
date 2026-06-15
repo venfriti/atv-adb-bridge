@@ -48,8 +48,13 @@ export default function App() {
     }
     if (feedBoxRef.current) {
       const r = feedBoxRef.current.getBoundingClientRect();
-      // 1px inset so the feed-box border frames the iframe
-      setFeedBoxRect({ top: r.top + 1, left: r.left + 1, width: r.width - 2, height: r.height - 2 });
+      if (r.width > 0) {
+        // 1px inset so the feed-box border frames the iframe
+        setFeedBoxRect({ top: r.top + 1, left: r.left + 1, width: r.width - 2, height: r.height - 2 });
+      } else {
+        // feed-box is hidden (e.g. mobile layout — desktop col is display:none)
+        setFeedBoxRect(null);
+      }
     }
   }, []);
 
@@ -80,6 +85,11 @@ export default function App() {
       const tx = feedBoxRect.left - theaterRect.left;
       const ty = feedBoxRect.top  - theaterRect.top;
       base.transform       = `translate(${tx}px, ${ty}px) scale(${s})`;
+      base.transformOrigin = "0 0";
+    } else if (!iframeExpanded) {
+      // Mobile: no feed-box in the layout — park iframe off-screen while keeping
+      // the WebSocket stream alive (visibility:hidden would suspend it).
+      base.transform       = "translate(-9999px, 0)";
       base.transformOrigin = "0 0";
     }
 
