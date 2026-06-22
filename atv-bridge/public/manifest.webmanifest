@@ -1,0 +1,13 @@
+{
+  "name": "TV Remote",
+  "short_name": "TV Remote",
+  "description": "Local dashboard for Xiaomi Android TV",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0c",
+  "theme_color": "#0a0a0c",
+  "orientation": "portrait"
+}

@@ -9,7 +9,7 @@ const SYSTEM = [
 
 export default function AdbZone({ adbReachable, onAppLaunch, onSysAction, onTextSend }) {
   const [activeApp, setActiveApp] = useState("YouTube");
-  const [textVal, setTextVal]   = useState("");
+  const [textVal, setTextVal]     = useState("");
 
   const handleApp = (app) => {
     setActiveApp(app);

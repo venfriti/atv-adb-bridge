@@ -46,6 +46,23 @@ export const config = {
   backoffStartMs: Number(process.env.ATV_BACKOFF_START_MS) || 1000,
 
   // In dev, Vite serves the UI and proxies here; in prod, Express serves
-  // the built dist/. NODE_ENV !== "production" => don't try to serve dist.
-  isProduction: process.env.NODE_ENV === "production",
+  // the built dist/. Only skip dist serving when explicitly in development.
+  isProduction: process.env.NODE_ENV !== "development",
+
+  // ── Auth ────────────────────────────────────────────────────────────────
+  // Password for the dashboard login page. If unset, auth is skipped (with a
+  // warning). Set both vars and restart the service to enable auth.
+  dashboardPassword: process.env.DASHBOARD_PASSWORD || "",
+  // HMAC secret for signing session cookies. Defaults to a derivation of the
+  // password so you only need one env var; set explicitly for extra hardening.
+  cookieSecret:
+    process.env.COOKIE_SECRET ||
+    (process.env.DASHBOARD_PASSWORD
+      ? process.env.DASHBOARD_PASSWORD + "_atv_cookie"
+      : ""),
+
+  // ── ADB service API key ─────────────────────────────────────────────────
+  // Shared secret the dashboard injects into the page and the atv-adb service
+  // checks on every request. If unset, atv-adb runs without auth.
+  adbApiKey: process.env.ADB_API_KEY || "",
 };

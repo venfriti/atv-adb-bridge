@@ -1,20 +1,33 @@
 /**
  * adbClient.js
  *
- * Framework-agnostic client for the SEPARATE ADB intent service (unit two),
- * distinct from the v2 bridge's tvSocket. Responsibilities:
+ * Framework-agnostic client for the SEPARATE ADB intent service.
+ * Responsibilities:
  *   - fire named intents (app launches, system shortcuts) via POST
  *   - send free text via POST (adb shell input text)
- *   - poll the service's /health for ADB reachability, so the dashboard's
- *     ADB status light reflects the real connection independent of v2.
+ *   - poll the service's /health for ADB reachability
  *
- * Base URL is configurable via a global the page sets (window.__ADB_BASE__),
- * defaulting to the ws-scrcpy host's sibling intent service. No DOM here.
+ * Every request carries X-API-Key (injected from window.__ADB_API_KEY__ at
+ * serve time) and a `target` field (the ADB device address, defaulting to
+ * window.__TV_ADB_ADDR__). The atv-adb service validates both.
  */
 
 const ADB_BASE =
   (typeof window !== "undefined" && window.__ADB_BASE__) ||
-  "http://localhost:8090"; // intent service default; ws-scrcpy is :8000
+  `http://localhost:8090`;
+
+const ADB_API_KEY =
+  (typeof window !== "undefined" && window.__ADB_API_KEY__) || "";
+
+const TV_ADB_ADDR =
+  (typeof window !== "undefined" && window.__TV_ADB_ADDR__) ||
+  "192.168.1.63:5555";
+
+function apiHeaders(extra = {}) {
+  const h = { "Content-Type": "application/json", ...extra };
+  if (ADB_API_KEY) h["X-API-Key"] = ADB_API_KEY;
+  return h;
+}
 
 class ADBClient {
   constructor() {
@@ -27,13 +40,16 @@ class ADBClient {
     const tick = async () => {
       let ok = false;
       try {
-        const r = await fetch(`${ADB_BASE}/health`, { method: "GET" });
+        const r = await fetch(
+          `${ADB_BASE}/health?target=${encodeURIComponent(TV_ADB_ADDR)}`,
+          { headers: ADB_API_KEY ? { "X-API-Key": ADB_API_KEY } : {} }
+        );
         if (r.ok) {
           const j = await r.json();
           ok = Boolean(j?.adbReachable);
         }
       } catch {
-        ok = false; // service down or unreachable => ADB not available
+        ok = false;
       }
       this._setReachable(ok);
     };
@@ -65,8 +81,8 @@ class ADBClient {
   async intent(name) {
     const r = await fetch(`${ADB_BASE}/api/tv/intent`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intent: name }),
+      headers: apiHeaders(),
+      body: JSON.stringify({ intent: name, target: TV_ADB_ADDR }),
     });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
@@ -75,11 +91,25 @@ class ADBClient {
     return true;
   }
 
+  async reconnect() {
+    const r = await fetch(`${ADB_BASE}/api/tv/adb/reconnect`, {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ target: TV_ADB_ADDR }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "reconnect failed");
+    // Push the new reachability state immediately without waiting for the
+    // next health-poll tick.
+    this._setReachable(Boolean(j.adbReachable));
+    return j.adbReachable;
+  }
+
   async sendText(text) {
     const r = await fetch(`${ADB_BASE}/api/tv/text`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      headers: apiHeaders(),
+      body: JSON.stringify({ text, target: TV_ADB_ADDR }),
     });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));

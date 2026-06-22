@@ -50,5 +50,10 @@ export function useTV() {
     catch (e) { setLastError(e.message); }
   }, []);
 
-  return { snapshot, link, adbReachable, lastError, sendKey, fireIntent, sendText };
+  const reconnectAdb = useCallback(async () => {
+    try { await adbClient.reconnect(); }
+    catch (e) { setLastError(e.message); }
+  }, []);
+
+  return { snapshot, link, adbReachable, lastError, sendKey, fireIntent, sendText, reconnectAdb };
 }

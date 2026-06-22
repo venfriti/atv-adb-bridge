@@ -14,19 +14,22 @@ const CMD_MAP = {
 };
 
 const udid = (typeof window !== "undefined" && window.__TV_ADB_ADDR__) || "192.168.1.63:5555";
-const wsProxy = `ws://localhost:8000/?action=proxy-adb&remote=tcp:8886&udid=${udid}`;
+const _scrcpyHost = typeof window !== "undefined" ? window.location.hostname : "localhost";
+const wsProxy = `ws://${_scrcpyHost}:8000/?action=proxy-adb&remote=tcp:8886&udid=${udid}`;
 const FEED_SRC =
   (typeof window !== "undefined" && window.__WSSCRCPY_URL__) ||
-  `http://localhost:8000/#!action=stream&udid=${udid}&player=mse&ws=${encodeURIComponent(wsProxy)}`;
+  `http://${_scrcpyHost}:8000/#!action=stream&udid=${udid}&player=mse&ws=${encodeURIComponent(wsProxy)}`;
 
 export default function App() {
-  const { snapshot, adbReachable, sendKey, fireIntent, sendText } = useTV();
+  const { snapshot, adbReachable, sendKey, fireIntent, sendText, reconnectAdb } = useTV();
   const [capture,   setCap]       = useState(true);
   const [theater,   setTheater]   = useState(false);
   const [theaterPhase, setTheaterPhase] = useState("idle");
   const [iframeExpanded, setIframeExpanded] = useState(false);
-  const [showPair,  setShowPair]  = useState(false);
+  const [showPair,      setShowPair]      = useState(false);
+  const [pairDismissed, setPairDismissed] = useState(false);
   const [mobileTab, setMobileTab] = useState("REMOTE");
+  const [tvStyle,   setTvStyle]   = useState(() => localStorage.getItem("tvStyle") || "modern");
 
   const feedBoxRef       = useRef(null);
   const theaterContentRef = useRef(null);
@@ -38,7 +41,14 @@ export default function App() {
   const ctrlStatus = snapshot.state;
   const powered    = snapshot.powered ?? true;
   const currentApp = snapshot.currentApp || "TV";
-  const pairOpen   = showPair || ctrlStatus === "unpaired";
+  // showPair = user explicitly opened the modal (always wins)
+  // auto-show only when not dismissed — cancel button sets dismissed=true
+  // dismissed resets when the TV connects successfully
+  const pairOpen = showPair || (!pairDismissed && (ctrlStatus === "unpaired" || ctrlStatus === "pairing"));
+
+  useEffect(() => {
+    if (ctrlStatus === "connected") setPairDismissed(false);
+  }, [ctrlStatus]);
 
   /* ── Measure both rects ── */
   const measureRects = useCallback(() => {
@@ -73,9 +83,14 @@ export default function App() {
       left:   theaterRect.left,
       width:  theaterRect.width,
       height: theaterRect.height,
-      // Keep above backdrop (z-index 200) during any animation phase
-      zIndex: theater || iframeExpanded ? 201 : 2,
-      borderRadius: iframeExpanded ? "0 0 13px 13px" : "13px",
+      // When expanded: sit above the theater-modal-wrapper (z-index 202) so
+      // the iframe isn't blocked by the stacking context of the bezel frame.
+      // Bezel elements (bezel-top, bezel-sides, tv-bar) are in the z-202 layer
+      // but positioned AROUND the screen area, so they still frame the iframe.
+      zIndex: theater || iframeExpanded ? 203 : 2,
+      borderRadius: iframeExpanded
+        ? (tvStyle === "console" ? "8px" : tvStyle === "studio" ? "0" : "0 0 13px 13px")
+        : "13px",
     };
 
     if (!iframeExpanded && feedBoxRect) {
@@ -94,7 +109,7 @@ export default function App() {
     }
 
     return base;
-  }, [iframeExpanded, theater, theaterRect, feedBoxRect]);
+  }, [iframeExpanded, theater, theaterRect, feedBoxRect, tvStyle]);
 
   /* ── Theater open / close ── */
   const openTheater = useCallback(() => {
@@ -120,9 +135,19 @@ export default function App() {
     if (id) sendKey(id);
   }, [sendKey, fireIntent]);
 
-  const handleAppLaunch = useCallback((k) => fireIntent(k),    [fireIntent]);
-  const handleSysAction = useCallback((p) => fireIntent(p),    [fireIntent]);
-  const handleTextSend  = useCallback((t) => sendText(t),      [sendText]);
+  const handleAppLaunch    = useCallback((k) => fireIntent(k),    [fireIntent]);
+  const handleSysAction    = useCallback((p) => fireIntent(p),    [fireIntent]);
+  const handleTextSend     = useCallback((t) => sendText(t),      [sendText]);
+  const handleAdbReconnect = useCallback(() => reconnectAdb(),    [reconnectAdb]);
+
+  const toggleTvStyle = useCallback(() => {
+    setTvStyle(s => {
+      const order = ["modern", "console", "studio"];
+      const next = order[(order.indexOf(s) + 1) % order.length];
+      localStorage.setItem("tvStyle", next);
+      return next;
+    });
+  }, []);
 
   return (
     <div className="app-shell">
@@ -131,16 +156,20 @@ export default function App() {
         adbReachable={adbReachable}
         capture={capture}
         onToggleCapture={() => setCap(c => !c)}
-        onPair={() => setShowPair(true)}
+        onPair={() => { setShowPair(true); setPairDismissed(false); }}
+        onAdbReconnect={handleAdbReconnect}
       />
 
       {pairOpen && (
-        <div className="pair-overlay" onClick={e => { if (e.target === e.currentTarget) setShowPair(false); }}>
+        <div className="pair-overlay" onClick={e => { if (e.target === e.currentTarget) { setShowPair(false); setPairDismissed(true); } }}>
           <div className="pair-card">
-            <button className="pair-card__close" onClick={() => setShowPair(false)} aria-label="Close">
+            <button className="pair-card__close" onClick={() => { setShowPair(false); setPairDismissed(true); }} aria-label="Close">
               <i className="ti ti-x" aria-hidden="true" />
             </button>
-            <PairView needsPairing={ctrlStatus === "unpaired"} />
+            <PairView
+              needsPairing={ctrlStatus === "unpaired"}
+              pairingInProgress={ctrlStatus === "pairing"}
+            />
           </div>
         </div>
       )}
@@ -176,6 +205,7 @@ export default function App() {
             onAppLaunch={handleAppLaunch}
             onSysAction={handleSysAction}
             onTextSend={handleTextSend}
+            onAdbReconnect={handleAdbReconnect}
           />
           <div className="right-col__spacer" />
         </div>
@@ -192,6 +222,7 @@ export default function App() {
         handleAppLaunch={handleAppLaunch}
         handleSysAction={handleSysAction}
         handleTextSend={handleTextSend}
+        handleAdbReconnect={handleAdbReconnect}
         onExpand={openTheater}
       />
 
@@ -199,10 +230,11 @@ export default function App() {
       <TheaterOverlay
         visible={theater}
         powered={powered}
-        currentApp={currentApp}
         onMinimize={closeTheater}
         contentRef={theaterContentRef}
         phase={theaterPhase}
+        tvStyle={tvStyle}
+        onToggleStyle={toggleTvStyle}
       />
     </div>
   );
@@ -211,7 +243,7 @@ export default function App() {
 function MobileLayout({
   mobileTab, setMobileTab,
   powered, adbReachable, capture,
-  handleCommand, handleAppLaunch, handleSysAction, handleTextSend,
+  handleCommand, handleAppLaunch, handleSysAction, handleTextSend, handleAdbReconnect,
   onExpand,
 }) {
   return (
@@ -233,27 +265,16 @@ function MobileLayout({
               onAppLaunch={handleAppLaunch}
               onSysAction={handleSysAction}
               onTextSend={handleTextSend}
+              onAdbReconnect={handleAdbReconnect}
             />
           </div>
         )}
 
         {mobileTab === "SYSTEM" && (
-          <div style={{ padding: "20px 18px", overflowY: "auto", flex: 1 }}>
-            <div className="section-label" style={{ marginBottom: 12 }}>SYSTEM · ADB</div>
-            <div className="system-row" style={{ marginBottom: 16 }}>
-              <button className="sys-btn" onClick={() => handleSysAction("bluetooth")}>
-                <i className="ti ti-bluetooth" aria-hidden="true" /> Bluetooth
-              </button>
-              <button className="sys-btn" onClick={() => handleSysAction("settings")}>
-                <i className="ti ti-settings" aria-hidden="true" /> Settings
-              </button>
-            </div>
-            <div className="section-label" style={{ marginBottom: 8 }}>TYPE ON TV · ADB</div>
-            <div className="text-send">
-              <input className="text-input" type="text" placeholder="Send text..." />
-              <button className="send-btn"><i className="ti ti-send" aria-hidden="true" /></button>
-            </div>
-          </div>
+          <MobileSystemTab
+            handleSysAction={handleSysAction}
+            handleTextSend={handleTextSend}
+          />
         )}
       </div>
 
@@ -269,5 +290,43 @@ function MobileLayout({
         ))}
       </div>
     </>
+  );
+}
+
+function MobileSystemTab({ handleSysAction, handleTextSend }) {
+  const [textVal, setTextVal] = useState("");
+
+  const doSend = () => {
+    if (!textVal.trim()) return;
+    handleTextSend?.(textVal.trim());
+    setTextVal("");
+  };
+
+  return (
+    <div style={{ padding: "20px 18px", overflowY: "auto", flex: 1 }}>
+      <div className="section-label" style={{ marginBottom: 12 }}>SYSTEM · ADB</div>
+      <div className="system-row" style={{ marginBottom: 16 }}>
+        <button className="sys-btn" onClick={() => handleSysAction("bluetooth")}>
+          <i className="ti ti-bluetooth" aria-hidden="true" /> Bluetooth
+        </button>
+        <button className="sys-btn" onClick={() => handleSysAction("settings")}>
+          <i className="ti ti-settings" aria-hidden="true" /> Settings
+        </button>
+      </div>
+      <div className="section-label" style={{ marginBottom: 8 }}>TYPE ON TV · ADB</div>
+      <div className="text-send">
+        <input
+          className="text-input"
+          type="text"
+          placeholder="Send text..."
+          value={textVal}
+          onChange={(e) => setTextVal(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && doSend()}
+        />
+        <button className="send-btn" onClick={doSend}>
+          <i className="ti ti-send" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
   );
 }

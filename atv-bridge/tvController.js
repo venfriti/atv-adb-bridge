@@ -244,6 +244,11 @@ class TVController extends EventEmitter {
    * connection is up, which can't happen until sendCode() runs in /verify.
    */
   async initiatePairing() {
+    // If the TV is already showing the code, succeed immediately — the client
+    // just needs to open the "enter code" UI without restarting the handshake.
+    if (this._pairing && this.state === "pairing") {
+      return;
+    }
     if (this._pairing) {
       throw new Error("pairing already in progress");
     }

@@ -41,12 +41,12 @@ export const config = {
   // How often to re-verify the device is still authorized/online.
   healthIntervalMs: Number(process.env.ADB_HEALTH_MS) || 5000,
 
-  // CORS origin allowed to call this service (the dashboard). The dashboard
-  // is served by the v2 bridge on :3000 in prod, or Vite on :5173 in dev.
-  allowedOrigins: (process.env.ADB_ALLOWED_ORIGINS ||
-    "http://localhost:3000,http://localhost:5173").split(","),
-
   certPathNote: __dirname, // unused; kept for symmetry/debug
+
+  // ── Auth ────────────────────────────────────────────────────────────────
+  // Shared API key the dashboard sends in X-API-Key. Must match ADB_API_KEY
+  // in atv-bridge. If unset, this service runs without auth (with a warning).
+  adbApiKey: process.env.ADB_API_KEY || "",
 };
 
 /**
