@@ -31,6 +31,14 @@ cd atv-bridge && npm ci && npm test && npm run build
 cd ../atv-adb && npm ci && npm test
 ```
 
+## Selected Merged PRs
+
+**PR:** [`venfriti/atv-adb-bridge#1`](https://github.com/venfriti/atv-adb-bridge/pull/1) — Add Node/Vite CI pipeline and zero-dependency invariant tests for ADB allowlist and TLS cert resolution
+- **Root Cause:** Neither service in the monorepo had automated checks guarding server syntax, React/Vite production bundling, or the two core security/reliability invariants: zero-shell-metacharacter allowlisted ADB presets (`atv-adb/config.js`) and cwd-independent TLS cert path resolution (`atv-bridge/config.js`).
+- **Integration Point:** Added zero-dependency `node:test` suites (`atv-adb/config.test.js`, `atv-bridge/config.test.js`) and `.github/workflows/ci.yml` verifying both packages in a single cached pipeline without introducing external test-framework bloat to either lockfile.
+- **Blast Radius:** Runtime transport (`tvController.js`, `adbManager.js`) and both `package-lock.json` files remain untouched; changes are scoped to test files, `"test"` scripts, CI workflow, and documentation.
+- **Verification:** 4/4 `node --test` assertions pass locally and in GitHub Actions alongside `node --check` on all backend entrypoints and `vite build` for the React UI (enforced via `main` branch protection).
+
 ---
 
 ## What's in this repo
