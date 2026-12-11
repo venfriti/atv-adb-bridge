@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Syntax, Unit Tests & Vite Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: |
+            atv-bridge/package-lock.json
+            atv-adb/package-lock.json
+
+      - name: Install atv-bridge dependencies
+        working-directory: atv-bridge
+        run: npm ci
+
+      - name: Check atv-bridge server syntax
+        working-directory: atv-bridge
+        run: |
+          for f in index.js routes.js tvController.js config.js auth.js; do
+            node --check "$f"
+          done
+
+      - name: Run atv-bridge unit tests
+        working-directory: atv-bridge
+        run: npm test
+
+      - name: Build atv-bridge React UI (Vite)
+        working-directory: atv-bridge
+        run: npm run build
+
+      - name: Install atv-adb dependencies
+        working-directory: atv-adb
+        run: npm ci
+
+      - name: Check atv-adb server syntax
+        working-directory: atv-adb
+        run: |
+          for f in index.js adbManager.js config.js; do
+            node --check "$f"
+          done
+
+      - name: Run atv-adb unit tests
+        working-directory: atv-adb
+        run: npm test

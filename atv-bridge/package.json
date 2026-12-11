@@ -9,7 +9,8 @@
     "dev:server": "node index.js",
     "dev:web": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test"
   },
   "engines": { "node": ">=18" },
   "dependencies": {
