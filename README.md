@@ -1,5 +1,7 @@
 # ATV Remote Dashboard
 
+[![CI](https://github.com/venfriti/atv-adb-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/venfriti/atv-adb-bridge/actions/workflows/ci.yml)
+
 A self-hosted browser-based remote for a **Xiaomi Android TV (MiTV-AFKR0, Android 11)**, running entirely on the local network. Three Windows services work together to produce a single dashboard at `http://localhost:5742`.
 
 ```
@@ -15,6 +17,18 @@ Browser  ──── localhost:5742 ────────────►  at
               iframe :8000 ────────────►  ws-scrcpy    (wsscrcpy.exe)
                                                │ scrcpy WebSocket (H.264 stream)
                                                ▼
+```
+
+## Setup & Verification
+
+Requires Node.js `>=18`.
+
+```bash
+# Dashboard server + React UI (atv-bridge)
+cd atv-bridge && npm ci && npm test && npm run build
+
+# Isolated ADB intent proxy (atv-adb)
+cd ../atv-adb && npm ci && npm test
 ```
 
 ---
